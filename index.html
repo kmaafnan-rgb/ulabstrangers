@@ -64,9 +64,8 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const $=id=>document.getElementById(id);
 const BAD=["fuck","shit","bitch","asshole"];
 const clean=s=>BAD.reduce((a,w)=>a.replace(new RegExp(w,"gi"),"*".repeat(w.length)),s);
-let nick=localStorage.getItem("nick");
-function newNick(){nick="Stranger "+(100+Math.floor(Math.random()*900));localStorage.setItem("nick",nick);$("nickBtn").textContent="You: "+nick}
-if(!nick)newNick();
+let nick=null;
+const makeNick=()=>"Stranger "+(100+Math.floor(Math.random()*900));
 const seen=new Set();
 const EMO=["❤️","😂","🥲","😭"];
 const counts={},mine=new Set(),bars={};
@@ -96,7 +95,10 @@ function add(m){
 async function enter(){
   ["login"].forEach(i=>$(i).classList.add("hide"));
   ["log","f","note","nickBtn","out"].forEach(i=>$(i).classList.remove("hide"));
-  $("nickBtn").textContent="You: "+nick;
+  const {data:{user}}=await sb.auth.getUser();
+  nick=user&&user.user_metadata&&user.user_metadata.nick;
+  if(!nick){nick=makeNick();await sb.auth.updateUser({data:{nick}})}
+  $("nickBtn").textContent="You: "+nick;$("nickBtn").style.cursor="default";
   const {data}=await sb.from("messages").select("id,nick,body").order("created_at",{ascending:false}).limit(100);
   (data||[]).reverse().forEach(add);
   const ids=(data||[]).map(x=>x.id);
@@ -111,7 +113,6 @@ async function enter(){
     .on("postgres_changes",{event:"DELETE",schema:"public",table:"reactions"},p=>{if(p.old&&p.old.message_id)bump(p.old.message_id,p.old.emoji,-1)}).subscribe();
   sb.channel("lobby").on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},p=>add(p.new)).subscribe();
 }
-$("nickBtn").onclick=newNick;
 $("out").onclick=async()=>{await sb.auth.signOut();location.reload()};
 $("sendCode").onclick=async()=>{
   const email=$("email").value.trim().toLowerCase();$("err").textContent="";
