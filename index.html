@@ -31,6 +31,8 @@ input{flex:1;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;bo
 .rx button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:99px;padding:2px 8px;font-size:14px;line-height:1.5}
 .rx button span{font-size:12px;margin-left:3px}
 .rx button.on{border-color:var(--accent);background:var(--other);font-weight:600}
+.seen{font-size:11px;opacity:.8;margin-top:4px;text-align:right}
+#typing{font-size:12px;color:var(--muted);padding:0 16px 6px;min-height:18px}
 .hide{display:none!important}
 </style>
 </head>
@@ -52,6 +54,7 @@ input{flex:1;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;bo
 
   <div class="note hide" id="note">No names, no numbers. Be kind. Use “report” on bad messages.</div>
   <div id="log" class="hide"></div>
+  <div id="typing" class="hide"></div>
   <form id="f" class="hide"><input id="t" maxlength="500" placeholder="Type a message…" autocomplete="off"><button class="go">Send</button></form>
 </div>
 <script>
@@ -67,6 +70,13 @@ const clean=s=>BAD.reduce((a,w)=>a.replace(new RegExp(w,"gi"),"*".repeat(w.lengt
 let nick=null;
 const makeNick=()=>"Stranger "+(100+Math.floor(Math.random()*900));
 const seen=new Set();
+const seenEls={},seenSent=new Set();let seenQueue=[],seenTimer=null;
+function paintSeen(id,n){const el=seenEls[id];if(el)el.textContent=n>0?"Seen by "+n:"Sent"}
+const io=new IntersectionObserver(es=>{es.forEach(en=>{
+  if(!en.isIntersecting||document.visibilityState!=="visible")return;
+  const id=en.target.dataset.id;if(!id||seenSent.has(id))return;
+  seenSent.add(id);io.unobserve(en.target);seenQueue.push(id);
+  clearTimeout(seenTimer);seenTimer=setTimeout(async()=>{const ids=seenQueue.splice(0,50);if(ids.length)await sb.rpc("mark_seen",{p_ids:ids})},600)})},{threshold:0.6});
 const EMO=["❤️","😂","🥲","😭"];
 const counts={},mine=new Set(),bars={};
 function paint(id){const bar=bars[id];if(!bar)return;
@@ -82,6 +92,7 @@ function add(m){
   if(m.nick!==nick){const r=document.createElement("button");r.className="rep";r.textContent="report";
     r.onclick=async()=>{const {error}=await sb.from("reports").insert({message_id:m.id});r.textContent=error?"failed":"reported ✓";r.disabled=true};w.appendChild(r)}
   const b=document.createElement("div");b.textContent=m.body;
+  d.dataset.id=m.id;
   const rx=document.createElement("div");rx.className="rx";
   EMO.forEach(e=>{const btn=document.createElement("button");btn.type="button";btn.dataset.e=e;
     btn.append(e);btn.appendChild(document.createElement("span"));
@@ -90,7 +101,10 @@ function add(m){
       if(error){had?mine.add(k):mine.delete(k);paint(m.id)}};
     rx.appendChild(btn)});
   bars[m.id]=rx;
-  d.append(w,b,rx);log.appendChild(d);paint(m.id);log.scrollTop=log.scrollHeight;
+  d.append(w,b,rx);
+  if(m.nick===nick){const se=document.createElement("div");se.className="seen";seenEls[m.id]=se;d.appendChild(se);paintSeen(m.id,m.seen_count||0)}
+  else io.observe(d);
+  log.appendChild(d);paint(m.id);log.scrollTop=log.scrollHeight;
 }
 async function enter(){
   ["login"].forEach(i=>$(i).classList.add("hide"));
@@ -99,7 +113,7 @@ async function enter(){
   nick=user&&user.user_metadata&&user.user_metadata.nick;
   if(!nick){nick=makeNick();await sb.auth.updateUser({data:{nick}})}
   $("nickBtn").textContent="You: "+nick;$("nickBtn").style.cursor="default";
-  const {data}=await sb.from("messages").select("id,nick,body").order("created_at",{ascending:false}).limit(100);
+  const {data}=await sb.from("messages").select("id,nick,body,seen_count").order("created_at",{ascending:false}).limit(100);
   (data||[]).reverse().forEach(add);
   const ids=(data||[]).map(x=>x.id);
   if(ids.length){
@@ -111,7 +125,9 @@ async function enter(){
   }
   sb.channel("rx").on("postgres_changes",{event:"INSERT",schema:"public",table:"reactions"},p=>bump(p.new.message_id,p.new.emoji,1))
     .on("postgres_changes",{event:"DELETE",schema:"public",table:"reactions"},p=>{if(p.old&&p.old.message_id)bump(p.old.message_id,p.old.emoji,-1)}).subscribe();
-  sb.channel("lobby").on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},p=>add(p.new)).subscribe();
+  sb.channel("lobby").on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},p=>add(p.new))
+    .on("postgres_changes",{event:"UPDATE",schema:"public",table:"messages"},p=>paintSeen(p.new.id,p.new.seen_count)).subscribe();
+  startTyping();
 }
 $("out").onclick=async()=>{await sb.auth.signOut();location.reload()};
 $("sendCode").onclick=async()=>{
@@ -129,6 +145,24 @@ $("f").onsubmit=async e=>{
   e.preventDefault();const body=clean($("t").value.trim());if(!body)return;$("t").value="";
   const {error}=await sb.from("messages").insert({nick,body});if(error)alert("Could not send: "+error.message);
 };
+
+// Typing indicator (live only, nothing is stored)
+const typers={};let typingCh=null,lastSent=0;
+function showTyping(){
+  const names=Object.keys(typers),el=$("typing");
+  el.textContent=names.length===0?"":names.length===1?names[0]+" is typing…":names.length+" people are typing…";
+}
+function startTyping(){
+  $("typing").classList.remove("hide");
+  typingCh=sb.channel("typing",{config:{broadcast:{self:false}}});
+  typingCh.on("broadcast",{event:"typing"},({payload})=>{
+    const n=String(payload&&payload.nick||"").slice(0,30);if(!n||n===nick)return;
+    clearTimeout(typers[n]&&typers[n].t);
+    typers[n]={t:setTimeout(()=>{delete typers[n];showTyping()},3000)};showTyping()}).subscribe();
+  $("t").addEventListener("input",()=>{
+    if(!$("t").value.trim()||Date.now()-lastSent<1500)return;lastSent=Date.now();
+    typingCh.send({type:"broadcast",event:"typing",payload:{nick}})});
+}
 sb.auth.getSession().then(({data})=>{if(data.session)enter()});
 </script>
 </body>
