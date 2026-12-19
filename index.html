@@ -25,15 +25,37 @@ input{flex:1;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;bo
 .bar{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
 .bar b{flex:1}
 #log{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
-.m{max-width:80%;padding:8px 12px;border-radius:14px;background:var(--other);align-self:flex-start;overflow-wrap:anywhere}
-.m.me{align-self:flex-end;background:var(--accent);color:#fff}
-.st{font-size:11px;opacity:.8;margin-top:4px;text-align:right;min-height:0}
-.rx{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
-.rx button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:99px;padding:2px 8px;font-size:14px;line-height:1.5}
-.rx button span{font-size:12px;margin-left:3px}
-.rx button.on{border-color:var(--accent);background:var(--other);font-weight:600}
 #state{font-size:12px;color:var(--muted);padding:0 16px 6px;min-height:18px}
 form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.wrap{position:relative;align-self:flex-start;max-width:82%;display:flex;flex-direction:column}
+.wrap.me{align-self:flex-end;align-items:flex-end}
+.row{display:flex;align-items:center;gap:4px}.wrap.me .row{flex-direction:row-reverse}
+.m{position:relative;padding:8px 12px;border-radius:18px;background:var(--other);overflow-wrap:anywhere;transition:box-shadow .3s}
+.wrap.me .m{background:var(--accent);color:#fff;border-bottom-right-radius:6px}
+.wrap:not(.me) .m{border-bottom-left-radius:6px}
+.m.hasrx{margin-bottom:14px}
+.m.flash{box-shadow:0 0 0 3px var(--accent)}
+.q{border-left:3px solid var(--accent);background:rgba(127,127,160,.18);border-radius:8px;padding:4px 8px;margin-bottom:6px;font-size:12px;cursor:pointer}
+.wrap.me .q{border-left-color:#fff;background:rgba(255,255,255,.2)}
+.q b{display:block;font-size:11px;opacity:.85}.q span{opacity:.85;display:block;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:2px;opacity:.3;transition:opacity .15s}
+.row:hover .acts,.acts:focus-within{opacity:1}
+.acts button{border:0;background:none;color:var(--muted);font-size:16px;width:28px;height:28px;border-radius:50%;padding:0}
+.acts button:hover{background:var(--other)}
+.badge{position:absolute;bottom:-13px;display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:1px 6px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.18);color:var(--text);cursor:pointer;animation:pop .25s ease}
+.wrap.me .badge{right:10px}.wrap:not(.me) .badge{left:10px}
+.badge .chip.on{filter:drop-shadow(0 0 3px var(--accent))}.badge small{font-size:11px;margin-left:1px;color:var(--muted)}
+.pick{position:absolute;bottom:calc(100% + 4px);z-index:5;display:flex;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:6px 10px;box-shadow:0 8px 24px rgba(0,0,0,.28);animation:pop .18s ease;transform-origin:bottom}
+.wrap.me .pick{right:0}.wrap:not(.me) .pick{left:0}
+.pick button{border:0;background:none;font-size:26px;line-height:1;padding:4px 5px;border-radius:50%;transition:transform .12s}
+.pick button:hover,.pick button:active{transform:scale(1.35) translateY(-4px)}
+.pick button.on{background:var(--other)}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+.st{font-size:11px;color:var(--muted);margin-top:3px}
+#replybar{display:flex;align-items:center;gap:8px;padding:8px 16px;border-top:1px solid var(--line);background:var(--bg);font-size:13px}
+#replybar div{flex:1;min-width:0;border-left:3px solid var(--accent);padding-left:8px}
+#replybar b{display:block;font-size:11px;color:var(--accent)}#replybar span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+#replybar button{border:0;background:none;color:var(--muted);font-size:18px}
 .hide{display:none!important}
 </style>
 </head>
@@ -71,6 +93,7 @@ form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
     <div class="bar"><b id="pname"></b><button class="small" id="report">Report</button><button class="go" id="next" style="padding:6px 14px">Next</button></div>
     <div id="log"></div>
     <div id="state"></div>
+    <div id="replybar" class="hide"></div>
     <form id="f"><input id="t" maxlength="1000" placeholder="Type a message…" autocomplete="off"><button class="go" id="sendBtn">Send</button></form>
   </div>
 </div>
@@ -136,7 +159,7 @@ $("report").onclick=async()=>{
 };
 
 // ---------- chat ----------
-function closeChat(){if(ch){sb.removeChannel(ch);ch=null}chat=null;msgs={};order=[];R={};ended=false}
+function closeChat(){clearReply();if(ch){sb.removeChannel(ch);ch=null}chat=null;msgs={};order=[];R={};ended=false}
 function setEnded(v,note){
   ended=v;$("t").disabled=v;$("sendBtn").disabled=v;
   if(v)$("state").textContent=note||"This chat has ended. Tap Next to find someone new.";
@@ -147,7 +170,7 @@ async function openChat(id){
   if(!c){chat=null;show("home");return}
   partner=c.user_a===me?c.nick_b:c.nick_a;$("pname").textContent=partner;
   $("report").textContent="Report";$("log").textContent="";$("state").textContent="";setEnded(false);
-  const {data:ms}=await sb.from("dm_messages").select("id,sender,body,seen_at").eq("chat_id",id).order("created_at");
+  const {data:ms}=await sb.from("dm_messages").select("id,sender,body,seen_at,reply_to").eq("chat_id",id).order("created_at");
   (ms||[]).forEach(addMsg);
   const ids=(ms||[]).map(x=>x.id);
   if(ids.length){
@@ -168,18 +191,44 @@ async function openChat(id){
     .subscribe(s=>{if(s==="SUBSCRIBED")ch.track({t:Date.now()})});
   markSeen();
 }
+let replyTo=null;
 function addMsg(m){
   if(msgs[m.id])return;
-  const d=document.createElement("div"),mine=m.sender===me;d.className="m"+(mine?" me":"");
-  const b=document.createElement("div");b.textContent=m.body;d.appendChild(b);
-  const rx=document.createElement("div");rx.className="rx";
-  EMO.forEach(e=>{const btn=document.createElement("button");btn.type="button";btn.dataset.e=e;btn.append(e);btn.appendChild(document.createElement("span"));btn.onclick=()=>toggleRx(m.id,e);rx.appendChild(btn)});
-  d.appendChild(rx);
-  let st=null;if(mine){st=document.createElement("div");st.className="st";d.appendChild(st)}
-  msgs[m.id]={el:d,rx,st,mine,seen:!!m.seen_at};order.push(m.id);
-  $("log").appendChild(d);$("log").scrollTop=$("log").scrollHeight;
+  const mine=m.sender===me;
+  const wrap=document.createElement("div");wrap.className="wrap"+(mine?" me":"");
+  const row=document.createElement("div");row.className="row";
+  const bub=document.createElement("div");bub.className="m";
+  if(m.reply_to){const o=msgs[m.reply_to],q=document.createElement("div");q.className="q";
+    const n=document.createElement("b"),t=document.createElement("span");
+    n.textContent=o?(o.mine?"You":partner):"Message";t.textContent=o?o.body:"Original message";
+    q.append(n,t);q.onclick=()=>jumpTo(m.reply_to);bub.appendChild(q)}
+  const txt=document.createElement("div");txt.textContent=m.body;bub.appendChild(txt);
+  const badge=document.createElement("div");badge.className="badge hide";badge.onclick=e=>{e.stopPropagation();openPicker(m.id)};bub.appendChild(badge);
+  const acts=document.createElement("div");acts.className="acts";
+  const rb=document.createElement("button");rb.type="button";rb.title="Reply";rb.textContent="↩";rb.onclick=()=>setReply(m.id);
+  const eb=document.createElement("button");eb.type="button";eb.title="React";eb.textContent="☺";eb.onclick=e=>{e.stopPropagation();openPicker(m.id)};
+  acts.append(rb,eb);row.append(bub,acts);wrap.appendChild(row);
+  let st=null;if(mine){st=document.createElement("div");st.className="st";wrap.appendChild(st)}
+  msgs[m.id]={wrap,bub,badge,st,mine,seen:!!m.seen_at,body:m.body};order.push(m.id);
+  $("log").appendChild(wrap);$("log").scrollTop=$("log").scrollHeight;
   paintRx(m.id);refreshStatus();
 }
+function jumpTo(id){const x=msgs[id];if(!x)return;x.wrap.scrollIntoView({behavior:"smooth",block:"center"});x.bub.classList.add("flash");setTimeout(()=>x.bub.classList.remove("flash"),1200)}
+function setReply(id){const x=msgs[id];if(!x)return;replyTo=id;const bar=$("replybar");bar.textContent="";
+  const d=document.createElement("div"),b=document.createElement("b"),t=document.createElement("span"),c=document.createElement("button");
+  b.textContent="Replying to "+(x.mine?"yourself":partner);t.textContent=x.body;d.append(b,t);
+  c.type="button";c.textContent="✕";c.onclick=clearReply;bar.append(d,c);bar.classList.remove("hide");$("t").focus()}
+function clearReply(){replyTo=null;$("replybar").classList.add("hide")}
+function closePicker(){document.querySelectorAll(".pick").forEach(e=>e.remove())}
+function openPicker(mid){
+  closePicker();const x=msgs[mid];if(!x)return;
+  const pk=document.createElement("div");pk.className="pick";pk.onclick=e=>e.stopPropagation();
+  EMO.forEach(e=>{const b=document.createElement("button");b.type="button";b.textContent=e;
+    if(((R[mid]||{})[e]||{}).me)b.className="on";
+    b.onclick=()=>{closePicker();toggleRx(mid,e)};pk.appendChild(b)});
+  x.wrap.appendChild(pk);
+}
+document.addEventListener("click",closePicker);
 function refreshStatus(){
   let last=null;order.forEach(id=>{const x=msgs[id];if(x.mine){last=x;x.st.textContent=""}});
   if(last)last.st.textContent=last.seen?"Seen":"Sent";
@@ -187,8 +236,11 @@ function refreshStatus(){
 function rxEntry(mid,e){R[mid]=R[mid]||{};R[mid][e]=R[mid][e]||{me:false,them:false};return R[mid][e]}
 function paintRx(mid){
   const x=msgs[mid];if(!x)return;
-  x.rx.querySelectorAll("button").forEach(b=>{const s=(R[mid]||{})[b.dataset.e]||{},c=(s.me?1:0)+(s.them?1:0);
-    b.querySelector("span").textContent=c||"";b.classList.toggle("on",!!s.me)});
+  x.badge.textContent="";let any=false;
+  EMO.forEach(e=>{const sl=(R[mid]||{})[e]||{},c=(sl.me?1:0)+(sl.them?1:0);if(!c)return;any=true;
+    const sp=document.createElement("span");sp.className="chip"+(sl.me?" on":"");sp.textContent=e;x.badge.appendChild(sp);
+    if(c>1){const n=document.createElement("small");n.textContent=c;x.badge.appendChild(n)}});
+  x.badge.classList.toggle("hide",!any);x.bub.classList.toggle("hasrx",any);
 }
 async function toggleRx(mid,e){
   const s=rxEntry(mid,e),had=s.me;s.me=!had;paintRx(mid);
@@ -202,8 +254,8 @@ document.addEventListener("visibilitychange",markSeen);window.addEventListener("
 $("f").onsubmit=async e=>{
   e.preventDefault();if(ended||!chat)return;
   const body=clean($("t").value.trim());if(!body)return;$("t").value="";
-  const {data,error}=await sb.from("dm_messages").insert({chat_id:chat,body}).select("id,sender,body,seen_at").single();
-  if(error){alert("Could not send: "+error.message);return}addMsg(data);
+  const {data,error}=await sb.from("dm_messages").insert({chat_id:chat,body,reply_to:replyTo}).select("id,sender,body,seen_at,reply_to").single();
+  if(error){alert("Could not send: "+error.message);return}addMsg(data);clearReply();
 };
 $("t").addEventListener("input",()=>{
   if(!ch||ended||!$("t").value.trim()||Date.now()-lastTyping<1500)return;lastTyping=Date.now();
