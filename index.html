@@ -27,6 +27,10 @@ input{flex:1;font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;bo
 .login{margin:auto;padding:24px;text-align:center;max-width:340px;width:100%}
 .login p{color:var(--muted);font-size:14px}.login input{width:100%;margin:6px 0}.login .go{width:100%;padding:10px}
 #err{color:#d33;font-size:13px;min-height:18px}
+.rx{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.rx button{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:99px;padding:2px 8px;font-size:14px;line-height:1.5}
+.rx button span{font-size:12px;margin-left:3px}
+.rx button.on{border-color:var(--accent);background:var(--other);font-weight:600}
 .hide{display:none!important}
 </style>
 </head>
@@ -64,6 +68,12 @@ let nick=localStorage.getItem("nick");
 function newNick(){nick="Stranger "+(100+Math.floor(Math.random()*900));localStorage.setItem("nick",nick);$("nickBtn").textContent="You: "+nick}
 if(!nick)newNick();
 const seen=new Set();
+const EMO=["❤️","😂","🥲","😭"];
+const counts={},mine=new Set(),bars={};
+function paint(id){const bar=bars[id];if(!bar)return;
+  bar.querySelectorAll("button").forEach(b=>{const e=b.dataset.e,c=(counts[id]||{})[e]||0;
+    b.querySelector("span").textContent=c||"";b.classList.toggle("on",mine.has(id+"|"+e))})}
+function bump(id,e,d){counts[id]=counts[id]||{};counts[id][e]=Math.max(0,(counts[id][e]||0)+d);paint(id)}
 
 function add(m){
   if(seen.has(m.id))return;seen.add(m.id);
@@ -73,7 +83,15 @@ function add(m){
   if(m.nick!==nick){const r=document.createElement("button");r.className="rep";r.textContent="report";
     r.onclick=async()=>{const {error}=await sb.from("reports").insert({message_id:m.id});r.textContent=error?"failed":"reported ✓";r.disabled=true};w.appendChild(r)}
   const b=document.createElement("div");b.textContent=m.body;
-  d.append(w,b);log.appendChild(d);log.scrollTop=log.scrollHeight;
+  const rx=document.createElement("div");rx.className="rx";
+  EMO.forEach(e=>{const btn=document.createElement("button");btn.type="button";btn.dataset.e=e;
+    btn.append(e);btn.appendChild(document.createElement("span"));
+    btn.onclick=async()=>{const k=m.id+"|"+e,had=mine.has(k);had?mine.delete(k):mine.add(k);paint(m.id);
+      const {error}=await sb.rpc("react",{p_message:m.id,p_emoji:e});
+      if(error){had?mine.add(k):mine.delete(k);paint(m.id)}};
+    rx.appendChild(btn)});
+  bars[m.id]=rx;
+  d.append(w,b,rx);log.appendChild(d);paint(m.id);log.scrollTop=log.scrollHeight;
 }
 async function enter(){
   ["login"].forEach(i=>$(i).classList.add("hide"));
@@ -81,6 +99,16 @@ async function enter(){
   $("nickBtn").textContent="You: "+nick;
   const {data}=await sb.from("messages").select("id,nick,body").order("created_at",{ascending:false}).limit(100);
   (data||[]).reverse().forEach(add);
+  const ids=(data||[]).map(x=>x.id);
+  if(ids.length){
+    const r=await sb.from("reactions").select("message_id,emoji").in("message_id",ids);
+    (r.data||[]).forEach(x=>{counts[x.message_id]=counts[x.message_id]||{};counts[x.message_id][x.emoji]=(counts[x.message_id][x.emoji]||0)+1});
+    const v=await sb.from("reaction_voters").select("message_id,emoji");
+    (v.data||[]).forEach(x=>mine.add(x.message_id+"|"+x.emoji));
+    ids.forEach(paint);
+  }
+  sb.channel("rx").on("postgres_changes",{event:"INSERT",schema:"public",table:"reactions"},p=>bump(p.new.message_id,p.new.emoji,1))
+    .on("postgres_changes",{event:"DELETE",schema:"public",table:"reactions"},p=>{if(p.old&&p.old.message_id)bump(p.old.message_id,p.old.emoji,-1)}).subscribe();
   sb.channel("lobby").on("postgres_changes",{event:"INSERT",schema:"public",table:"messages"},p=>add(p.new)).subscribe();
 }
 $("nickBtn").onclick=newNick;
