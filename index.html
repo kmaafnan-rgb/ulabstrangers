@@ -192,7 +192,7 @@ async function startSearch(){
   const my=++searchId;
   closeChat();stopSearch();$("serr").style.color="";$("serr").textContent="";show("searching");
   const id=await findMatch(false);
-  if(my!==searchId){if(id)sb.rpc("leave_chat",{p_chat:id});return}
+  if(my!==searchId){if(id)await sb.rpc("leave_chat",{p_chat:id});return}
   if(id)return openChat(id);
   srchCh=sb.channel("srch-"+Date.now()).on("postgres_changes",{event:"INSERT",schema:"public",table:"chats"},p=>{if(my!==searchId)return;stopSearch();openChat(p.new.id)}).subscribe();
   timers.push(setInterval(async()=>{const x=await findMatch(true);if(my!==searchId){return}if(x){stopSearch();openChat(x)}},4000));
@@ -212,7 +212,13 @@ $("report").onclick=async()=>{
 };
 
 // ---------- chat ----------
-function closeChat(){clearReply();if(ch){sb.removeChannel(ch);ch=null}chat=null;msgs={};order=[];R={};ended=false}
+let seenPoll=null;
+async function pollSeen(){
+  if(!chat)return;const id=chat,ids=order.filter(x=>msgs[x].mine&&!msgs[x].seen);if(!ids.length)return;
+  const {data}=await sb.from("dm_messages").select("id,seen_at").in("id",ids);
+  if(chat!==id)return;(data||[]).forEach(x=>{if(x.seen_at&&msgs[x.id])msgs[x.id].seen=true});refreshStatus();
+}
+function closeChat(){clearInterval(seenPoll);clearReply();if(ch){sb.removeChannel(ch);ch=null}chat=null;msgs={};order=[];R={};ended=false}
 function setEnded(v,note){
   ended=v;$("t").disabled=v;$("sendBtn").disabled=v;
   if(v)$("state").textContent=note||"This chat has ended. Tap Next to find someone new.";
@@ -239,6 +245,7 @@ async function openChat(id){
   $("report").textContent="Report";$("report").disabled=false;$("log").textContent="";$("state").textContent="";setEnded(false);
   const hn=document.createElement("div");hn.id="hint";hn.className="hint";hn.textContent="You are connected with "+partner+". Say hi 👋 Be kind and don't share personal details.";$("log").appendChild(hn);
   await sync(id);if(chat!==id)return;
+  seenPoll=setInterval(pollSeen,8000);
   if(c.ended_at)setEnded(true);
   ch=sb.channel("dm-"+id,{config:{broadcast:{self:false},presence:{key:me}}})
     .on("postgres_changes",{event:"INSERT",schema:"public",table:"dm_messages",filter:"chat_id=eq."+id},p=>{addMsg(p.new);if(p.new.sender!==me){markSeen();if(!ended)$("state").textContent=""}})
@@ -319,7 +326,7 @@ async function toggleRx(mid,e){
                    :await sb.from("dm_reactions").insert({message_id:mid,emoji:e});
   if(error){s.me=had;paintRx(mid);toast(friendly(error))}
 }
-function markSeen(){if(chat&&document.visibilityState==="visible")sb.rpc("mark_chat_seen",{p_chat:chat})}
+async function markSeen(){if(!chat||document.visibilityState!=="visible")return;try{await sb.rpc("mark_chat_seen",{p_chat:chat})}catch(e){}}
 document.addEventListener("visibilitychange",markSeen);window.addEventListener("focus",markSeen);
 
 $("f").onsubmit=async e=>{
