@@ -56,6 +56,9 @@ form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 #replybar div{flex:1;min-width:0;border-left:3px solid var(--accent);padding-left:8px}
 #replybar b{display:block;font-size:11px;color:var(--accent)}#replybar span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 #replybar button{border:0;background:none;color:var(--muted);font-size:18px}
+.hint{margin:auto;text-align:center;color:var(--muted);font-size:14px;max-width:260px;line-height:1.5}
+#toast{position:fixed;left:50%;bottom:90px;transform:translate(-50%,20px);background:#222;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:88%;text-align:center;opacity:0;pointer-events:none;transition:.25s;z-index:20}
+#toast.on{opacity:1;transform:translate(-50%,0)}
 .hide{display:none!important}
 </style>
 </head>
@@ -94,17 +97,42 @@ form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
     <div id="log"></div>
     <div id="state"></div>
     <div id="replybar" class="hide"></div>
-    <form id="f"><input id="t" maxlength="1000" placeholder="Type a message…" autocomplete="off"><button class="go" id="sendBtn">Send</button></form>
+    <form id="f"><input id="t" maxlength="1000" placeholder="Type a message…" enterkeyhint="send" autocomplete="off"><button class="go" id="sendBtn">Send</button></form>
   </div>
 </div>
+<div id="toast"></div>
 <script>
 const SUPABASE_URL="https://hookaqbgjpkjtwsbkszh.supabase.co";
 const SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imhvb2thcWJnanBranR3c2Jrc3poIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2OTg3MzMsImV4cCI6MjExMzI3NDczM30.AV3L93vXDD4h4pCM8pctjK1aYlDyEpImU0a9I1Xwpfg";
 const DOMAIN="@ulab.edu.bd";
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const $=id=>document.getElementById(id);
-const BAD=["fuck","shit","bitch","asshole"];
-const clean=s=>BAD.reduce((a,w)=>a.replace(new RegExp(w,"gi"),"*".repeat(w.length)),s);
+const EXACT=["fuck","fck","fuk","shit","bitch","bastard","asshole","dick","pussy","slut","whore","cunt","magi","maggi","magir","khanki","khankir","chod","choda","chodi","chode","chodna","chodis","gandu","harami","haramjada","haramzada","bessha","beshya","kutta","kuttar","madarchod","bhenchod","behenchod","bhosdike","lund","চুদ","চুদি","চুদবো","চুদা","চোদ","চোদা","চোদি","চোদে","চোদার","মাগি","মাগী","মাগির","মাগীর","খানকি","খানকী","খানকির","বোকাচোদা","হারামজাদা","হারামজাদি","হারামি","গান্ডু","বেশ্যা","বেশ্যার","কুত্তা","কুত্তার","শুয়োর","শুয়োরের","মাদারচোদ","বাল","বালের","ধোন"];
+const PREF=["chud","khank","bokachod","harami","madarchod","bhenchod","behenchod","gandu","gaandu","bhosd","kuttar","shuor","suor","fuck","চুদ","খানকি","বোকাচোদ","হারামজাদ","হারামি","গান্ডু","মাদারচোদ","শুয়োর","কুত্তা"];
+const RAW=["baal","baaler","baler"];
+const col=x=>x.replace(/(.)\1+/g,"$1");
+const EX1=EXACT.map(col),PF1=PREF.map(col);
+const LEET={"@":"a","0":"o","1":"i","3":"e","4":"a","$":"s","5":"s","!":"i","7":"t"};
+function isClean(text){
+  let t=text.toLowerCase().replace(/[@0134$5!7]/g,c=>LEET[c]).replace(/[^a-z\u0980-\u09ff]+/g," ").trim();
+  const out=[];let run="";
+  t.split(" ").forEach(w=>{if(/^[a-z]$/.test(w))run+=w;else{if(run){out.push(run);run=""}out.push(w)}});
+  if(run)out.push(run);t=out.join(" ");
+  if(t.replace(/(.)\1{2,}/g,"$1$1").split(" ").some(w=>RAW.includes(w)))return false;
+  return !col(t).split(" ").some(w=>w&&(EX1.includes(w)||PF1.some(x=>w.startsWith(x))));
+}
+let toastT=null;
+function toast(msg){const e=$("toast");e.textContent=msg;e.classList.add("on");clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove("on"),3500)}
+function friendly(err){
+  const m=String(err&&err.message||err||"").toLowerCase();
+  if(m.includes("blocked_language"))return "That message has words that aren't allowed here. Please keep it respectful 🙏";
+  if(m.includes("row-level security")||m.includes("permission denied"))return "This chat has ended. Tap Next to find someone new.";
+  if(m.includes("failed to fetch")||m.includes("network"))return "No internet connection. Please check and try again.";
+  if(m.includes("expired")||m.includes("invalid"))return "That code is wrong or has expired. Please request a new one.";
+  if(m.includes("rate limit")||m.includes("too many")||m.includes("seconds"))return "Too many tries. Please wait a minute and try again.";
+  if(m.includes("signups not allowed")||m.includes("ulab"))return "Only @ulab.edu.bd emails can use this site.";
+  return "Something went wrong. Please try again.";
+}
 const EMO=["❤️","😂","🥲","😭"];
 let me=null,nick=null,chat=null,partner="",ch=null,srchCh=null,timers=[],ended=false;
 let msgs={},order=[],R={},typingT=null,lastTyping=0;
@@ -120,13 +148,15 @@ $("sendCode").onclick=async()=>{
   const email=$("email").value.trim().toLowerCase();$("err").textContent="";
   if(!email.endsWith(DOMAIN)){$("err").textContent="Use your "+DOMAIN+" email.";return}
   const {error}=await sb.auth.signInWithOtp({email});
-  if(error){$("err").textContent=error.message;return}
+  if(error){$("err").textContent=friendly(error);return}
   $("codeBox").classList.remove("hide");$("err").textContent="Code sent. Check your email.";
 };
 $("verify").onclick=async()=>{
   const {error}=await sb.auth.verifyOtp({email:$("email").value.trim().toLowerCase(),token:$("code").value.trim(),type:"email"});
-  if(error){$("err").textContent=error.message;return}enter();
+  if(error){$("err").textContent=friendly(error);return}enter();
 };
+$("email").addEventListener("keydown",e=>{if(e.key==="Enter")$("sendCode").click()});
+$("code").addEventListener("keydown",e=>{if(e.key==="Enter")$("verify").click()});
 $("out").onclick=async()=>{await sb.auth.signOut();location.reload()};
 async function enter(){
   const {data:{user}}=await sb.auth.getUser();me=user.id;
@@ -140,14 +170,15 @@ async function enter(){
 // ---------- matching ----------
 async function findMatch(refresh){
   const {data,error}=await sb.rpc("find_match",{p_nick:nick,p_refresh:refresh});
-  if(error){$("serr").textContent=error.message;return null}return data;
+  if(error){$("serr").style.color="";$("serr").textContent=friendly(error);return null}return data;
 }
 function stopSearch(){timers.forEach(clearInterval);timers=[];if(srchCh){sb.removeChannel(srchCh);srchCh=null}}
 async function startSearch(){
-  closeChat();stopSearch();$("serr").textContent="";show("searching");
+  closeChat();stopSearch();$("serr").style.color="";$("serr").textContent="";show("searching");
   const id=await findMatch(false);if(id)return openChat(id);
   srchCh=sb.channel("srch-"+Date.now()).on("postgres_changes",{event:"INSERT",schema:"public",table:"chats"},p=>{stopSearch();openChat(p.new.id)}).subscribe();
   timers.push(setInterval(async()=>{const x=await findMatch(true);if(x){stopSearch();openChat(x)}},4000));
+  timers.push(setTimeout(()=>{$("serr").style.color="var(--muted)";$("serr").textContent="Still searching… not many people are online right now. You can keep waiting or try again later."},40000));
 }
 $("find").onclick=startSearch;
 $("cancel").onclick=async()=>{stopSearch();await sb.rpc("cancel_search");show("home")};
@@ -155,7 +186,7 @@ $("next").onclick=async()=>{if(chat&&!ended)await sb.rpc("leave_chat",{p_chat:ch
 $("report").onclick=async()=>{
   if(!chat||!confirm("Report this chat to the moderators?"))return;
   const {error}=await sb.from("dm_reports").insert({chat_id:chat});
-  $("report").textContent=error?"Failed":"Reported ✓";
+  if(error)toast(friendly(error));else{$("report").textContent="Reported ✓";toast("Thanks. The moderators will review this chat.")}
 };
 
 // ---------- chat ----------
@@ -170,6 +201,7 @@ async function openChat(id){
   if(!c){chat=null;show("home");return}
   partner=c.user_a===me?c.nick_b:c.nick_a;$("pname").textContent=partner;
   $("report").textContent="Report";$("log").textContent="";$("state").textContent="";setEnded(false);
+  const hn=document.createElement("div");hn.id="hint";hn.className="hint";hn.textContent="You are connected with "+partner+". Say hi 👋 Be kind and don't share personal details.";$("log").appendChild(hn);
   const {data:ms}=await sb.from("dm_messages").select("id,sender,body,seen_at,reply_to").eq("chat_id",id).order("created_at");
   (ms||[]).forEach(addMsg);
   const ids=(ms||[]).map(x=>x.id);
@@ -194,6 +226,7 @@ async function openChat(id){
 let replyTo=null;
 function addMsg(m){
   if(msgs[m.id])return;
+  const hh=$("hint");if(hh)hh.remove();
   const mine=m.sender===me;
   const wrap=document.createElement("div");wrap.className="wrap"+(mine?" me":"");
   const row=document.createElement("div");row.className="row";
@@ -253,9 +286,12 @@ document.addEventListener("visibilitychange",markSeen);window.addEventListener("
 
 $("f").onsubmit=async e=>{
   e.preventDefault();if(ended||!chat)return;
-  const body=clean($("t").value.trim());if(!body)return;$("t").value="";
+  const body=$("t").value.trim();if(!body)return;
+  if(!isClean(body)){toast("That message has words that aren't allowed here. Please keep it respectful 🙏");return}
+  $("t").value="";
   const {data,error}=await sb.from("dm_messages").insert({chat_id:chat,body,reply_to:replyTo}).select("id,sender,body,seen_at,reply_to").single();
-  if(error){alert("Could not send: "+error.message);return}addMsg(data);clearReply();
+  if(error){$("t").value=body;toast(friendly(error));return}
+  addMsg(data);clearReply();$("t").focus();
 };
 $("t").addEventListener("input",()=>{
   if(!ch||ended||!$("t").value.trim()||Date.now()-lastTyping<1500)return;lastTyping=Date.now();
